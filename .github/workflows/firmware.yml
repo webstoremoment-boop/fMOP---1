@@ -11,30 +11,48 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install JieLi toolchain 2.5.3
+      - name: Unpack JieLi toolchain 2.5.3
         shell: pwsh
+        timeout-minutes: 25
         run: |
           $ErrorActionPreference = 'Stop'
           $exe = "$env:RUNNER_TEMP\jl-2.5.3.exe"
           curl.exe --fail --location --retry 3 --output $exe https://jl-update.oss-cn-shenzhen.aliyuncs.com/2.5.3.exe
-          (Get-FileHash $exe -Algorithm SHA256).Hash
-          # The installer type is not documented; try the common silent switches.
-          foreach ($args in @('/S', '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-', '/quiet /norestart')) {
-            Write-Host "Installer switches: $args"
-            $p = Start-Process -FilePath $exe -ArgumentList $args -PassThru
-            if (-not $p.WaitForExit(900000)) { $p.Kill(); Write-Host 'Installer timed out' }
-            $clang = Get-ChildItem -Path 'C:\JL','C:\Program Files','C:\Program Files (x86)',$env:LOCALAPPDATA -Filter clang.exe -Recurse -ErrorAction SilentlyContinue |
-              Where-Object { $_.FullName -match 'pi32' } | Select-Object -First 1
-            if ($clang) { break }
+          Write-Host ("Installer: {0:N0} bytes, SHA-256 {1}" -f (Get-Item $exe).Length, (Get-FileHash $exe).Hash)
+          $bytes = [IO.File]::ReadAllBytes($exe)
+          $ascii = [Text.Encoding]::ASCII.GetString($bytes, 0, [Math]::Min($bytes.Length, 4MB))
+          foreach ($kind in 'Nullsoft', 'Inno Setup', 'InstallShield', 'WiX', 'Advanced Installer', '7-Zip', 'Squirrel') {
+            if ($ascii.Contains($kind)) { Write-Host "Installer looks like: $kind" }
           }
-          if (-not $clang) { throw 'JieLi toolchain did not install silently; clang.exe for pi32 not found.' }
+          $out = "$env:RUNNER_TEMP\jl"
+          New-Item -ItemType Directory -Force $out | Out-Null
+          # Unpack without running the installer: 7-Zip reads NSIS and plain
+          # archives, innoextract reads Inno Setup.
+          & 7z x -y "-o$out\7z" $exe | Select-Object -Last 5
+          $found = Get-ChildItem "$out" -Filter clang.exe -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match 'pi32' }
+          if (-not $found) {
+            choco install innoextract -y --no-progress | Out-Null
+            & innoextract -s -d "$out\inno" $exe
+            $found = Get-ChildItem "$out" -Filter clang.exe -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match 'pi32' }
+          }
+          if (-not $found) {
+            # Nested archives: unpack anything that looks like one, once.
+            foreach ($inner in Get-ChildItem $out -Recurse -Include *.7z,*.zip,*.exe,*.cab -ErrorAction SilentlyContinue | Where-Object { $_.Length -gt 1MB }) {
+              & 7z x -y "-o$($inner.FullName).d" $inner.FullName | Out-Null
+            }
+            $found = Get-ChildItem "$out" -Filter clang.exe -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match 'pi32' }
+          }
+          Get-ChildItem $out -Recurse -Directory -Depth 4 | Select-Object -First 60 | ForEach-Object { $_.FullName.Substring($out.Length) }
+          if (-not $found) { throw 'Could not unpack clang.exe for pi32 from the JieLi installer.' }
+          $clang = $found | Select-Object -First 1
           $pi32 = Split-Path (Split-Path $clang.FullName)
           Write-Host "Toolchain: $pi32"
-          (Get-FileHash $clang.FullName -Algorithm SHA256).Hash
+          Write-Host ("clang.exe SHA-256 " + (Get-FileHash $clang.FullName).Hash.ToLower())
           "FM1_PI32_TOOLCHAIN=$pi32" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Build firmware
         shell: pwsh
+        timeout-minutes: 30
         run: ./sdk/Build.ps1 -FirmwareOnly -Toolchain $env:FM1_PI32_TOOLCHAIN
 
       - name: Upload firmware

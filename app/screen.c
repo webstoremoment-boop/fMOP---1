@@ -845,7 +845,6 @@ static __attribute__((noinline)) void track_lfo_draw(void)
         else strcpy(value, i == 2 ? (v[i] ? "PAN" : "VOLUME") : waves[v[i]]);
         knob(i, labels[i], value, colors[i]);
     }
-    text(8, 231, "LFO BACK  HOME TRACKS", 1, DIM, BACK);
 }
 static void tone_label(unsigned parameter, unsigned value, const fm1_param_t *p, char out[12])
 {
@@ -949,7 +948,6 @@ static __attribute__((noinline)) void mix_draw(const struct groove_view v[8])
         cache->title_cache = bank;
         paint_fill(0, 32, 240, 30, BACK);
         text(8, 35, "MIXER", 1, TEXT, BACK);
-        text(50, 35, bank ? "K1-K4 = T5-8" : "K1-K4 = T1-4", 1, DIM, BACK);
         text(8, 49, "MUTE", 1, AMBER, BACK);
         text(38, 49, "SOLO", 1, GREEN, BACK);
     }
@@ -1097,7 +1095,6 @@ static __attribute__((noinline)) void project_draw(void)
     }
     if (cache->hint_cache != 1U) {
         cache->hint_cache = 1U;
-        text(8, 59, "WORKING NAME", 1, DIM, BACK);
         text(8, 224, "HOME CANCEL  EDIT SOUND", 1, DIM, BACK);
     }
     sig = (unsigned)(project_result + 16) | (project_operation << 16);
@@ -1292,7 +1289,7 @@ static __attribute__((noinline)) void edit_page_draw(unsigned visible)
         text(8, 78, source_names[source_preview], 2, ACCENT, BACK);
         text(8, 120, "SAVE APPLY  HOME CANCEL", 1, TEXT, BACK);
         text(8, 165, "DRUM / PITCH CHANGE CLEARS STEPS", 1, AMBER, BACK);
-        text(8, 196, source_result ? "NOT ENOUGH MEMORY - RETRY" : "UNDO IN HOLD SEQ MENU", 1, source_result ? AMBER : DIM, BACK);
+        text(8, 196, source_result ? "NOT ENOUGH MEMORY - RETRY" : "", 1, source_result ? AMBER : DIM, BACK);
         text(8, 231, "ALGO / K2 CHOOSE  SAVE APPLY", 1, DIM, BACK);
     } else if (visible == ACTIONS) {
         if (action_confirm) text(8, 38, "REPLACE PATTERN DATA?", 1, AMBER, BACK);

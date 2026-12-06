@@ -655,16 +655,9 @@ static __attribute__((noinline)) void steps(const struct groove_view *v)
      * underlines the cursor. */
     unsigned pads = groove_pad_count(track);
     if (pads > 16) pads = 16;
-    unsigned lo = 127, hi = 0;
     uint64_t lane = pads ? groove_drum_steps(track, drum) : v->active_steps;
-    if (!pads)
-        for (unsigned i = 0; i < 16; ++i)
-            if ((lane >> (first + i)) & 1U) {
-                if (frame_step_notes[i] < lo) lo = frame_step_notes[i];
-                if (frame_step_notes[i] > hi) hi = frame_step_notes[i];
-            }
-    if (lo > hi) lo = hi = 60;
-    if (hi - lo < 12) { unsigned mid = (lo + hi) / 2; lo = mid < 6 ? 0 : mid - 6; hi = lo + 12; }
+    /* Melodic notes sit in a two-octave window that follows the selected note. */
+    unsigned lo = selected_note < 12 ? 0 : selected_note - 12;
     for (unsigned i = 0; i < 16; ++i) {
         unsigned step = first + i, x = 8 + i * 14;
         unsigned in = step < v->sequence_length, head = v->playing && v->play_step == step;
@@ -673,7 +666,7 @@ static __attribute__((noinline)) void steps(const struct groove_view *v)
             for (unsigned d = 0; d < pads; ++d)
                 sig = sig * 3U + (unsigned)((groove_drum_steps(track, d) >> step) & 1U);
         } else
-            sig = sig * 131U + (((lane >> step) & 1U) ? frame_step_notes[i] + 1U : 0U) + (lo << 8) + (hi << 16);
+            sig = sig * 131U + (((lane >> step) & 1U) ? frame_step_notes[i] + 1U : 0U) + (lo << 8);
         if (sig == cache->tile_cache[i])
             continue;
         cache->tile_cache[i] = sig;
@@ -690,8 +683,8 @@ static __attribute__((noinline)) void steps(const struct groove_view *v)
                     paint_fill(x + 2, y + 1, 10, lh > 3 ? lh - 2 : 1, d == drum ? colors[track] : TEXT);
             }
         } else if ((lane >> step) & 1U) {
-            unsigned note = frame_step_notes[i];
-            unsigned y = 166 - (note - lo) * 92U / (hi - lo);
+            int n = (int)frame_step_notes[i] - (int)lo;
+            unsigned y = (unsigned)(166 - (n < 0 ? 0 : n > 24 ? 24 : n) * 92 / 24);
             paint_fill(x + 1, y, 12, 6, step == cursor ? TEXT : colors[track]);
         }
         if (step == cursor) paint_fill(x + 1, 176, 12, 3, TEXT);
@@ -754,14 +747,10 @@ static __attribute__((noinline, cold, minsize)) void fm_draw(const uint8_t patch
         cache->middle_shape = shape;
         paint_fill(0, 72, 240, 108, BACK);
         if (page == FM_ENV) {
-            text(8, 80, controls->enabled ? "ADSR ON" : "ADSR OFF", 1, GREEN, BACK);
-            text(8, 95, controls->enabled ? "AMPLITUDE SHAPE" : "PREVIEW / BYPASSED", 1, DIM, BACK);
             env_picture(controls->envelope, controls->enabled);
         } else if (page == FM_EDIT &&
                    (fm_group == 1 || fm_group == 2 || fm_group == 6 || fm_group == 7)) {
             unsigned offset = op == 6 ? 126 : (5 - op) * 21;
-            text(8, 80, "RATE / LEVEL PREVIEW", 1, DIM, BACK);
-            text(8, 94, "HIGH RATE = FAST   L3 HOLDS", 1, DIM, BACK);
             if (op == 6)
                 paint_fill(20, 134, 201, 1, PANEL);
             int x = 20, last_y = 166 - patch[offset + 7] * 64 / 99;
@@ -783,13 +772,6 @@ static __attribute__((noinline, cold, minsize)) void fm_draw(const uint8_t patch
             text(124, 80, patch[141] ? "KEY SYNC" : "FREE RUN", 1, DIM, BACK);
             lfo_picture(patch[142] % 6, 1 + patch[137] / 14U,
                         patch[139] > patch[140] ? patch[139] : patch[140], knob_colors[0], 0);
-            /* Pitch (white) and amplitude (orange) depth meters. */
-            text(8, 160, "PITCH", 1, DIM, BACK);
-            paint_fill(44, 161, 70, 5, PANEL);
-            paint_fill(44, 161, patch[139] * 70U / 99U, 5, knob_colors[2]);
-            text(124, 160, "AMP", 1, DIM, BACK);
-            paint_fill(148, 161, 84, 5, PANEL);
-            paint_fill(148, 161, patch[140] * 84U / 99U, 5, knob_colors[3]);
         } else
             algorithm_draw(patch[134], controls->operators);
     }
@@ -845,7 +827,6 @@ static __attribute__((noinline)) void track_lfo_draw(void)
     text(8, 62, "T", 1, colors[track], BACK);
     number(14, 62, track + 1, 1, 1, colors[track], BACK);
     text(32, 62, source_names[frame_views[track].type], 1, TEXT, BACK);
-    text(8, 80, v[1] ? "MODULATION ON" : "DEPTH 0 = OFF", 1, v[1] ? GREEN : DIM, BACK);
     text(124, 80, v[2] ? "STEREO PAN" : "VOLUME", 1, knob_colors[2], BACK);
     {
         static const uint8_t shapes[4] = {0, 3, 2, 1}; /* TRI SQUARE UP DOWN */
@@ -954,10 +935,7 @@ static __attribute__((noinline)) void tone_draw(const uint8_t values[GROOVE_TONE
             /* Each pad is a shape; the selected one fills with the track colour. */
             unsigned kind = i;
             pad_shape(kind, (int)x + 26, (int)y + 12, 9, selected ? colors[track] : DIM);
-            const char *label = groove_pad_label(track, i);
-            unsigned n = (unsigned)strlen(label); if (n > 8) n = 8;
-            char shown[9]; memcpy(shown, label, n); shown[n] = 0;
-            text(x + 27 - n * 3, y + 25, shown, 1, selected ? TEXT : DIM, selected ? 0x2124 : BACK);
+            text(x + 3, y + 25, groove_pad_label(track, i), 1, selected ? TEXT : DIM, selected ? 0x2124 : BACK);
         }
     }
 }
@@ -993,13 +971,6 @@ static __attribute__((noinline)) void mix_draw(const struct groove_view v[8])
             paint_fill(x + 2, top > 78 ? top - 2 : 76, 16, 3, t == track ? TEXT : v[t].muted ? DIM : tc);
             if (t == track) frame(x, 170, 20, 12, TEXT);
             number(x + 7, 172, t + 1, 1, 1, knobbed ? tc : colors[t], BACK);
-        }
-        unsigned meter = v[t].audible ? (v[t].level * 88U + 63U) / 127U : 0;
-        if (meter > 88) meter = 88;
-        if (meter != cache->meter_cache[t]) {
-            cache->meter_cache[t] = meter;
-            paint_fill(x + 21, 78, 3, 88 - meter, PANEL);
-            paint_fill(x + 21, 166 - meter, 3, meter, TEXT);
         }
     }
 }
@@ -1127,7 +1098,6 @@ static __attribute__((noinline)) void project_draw(void)
     if (cache->hint_cache != 1U) {
         cache->hint_cache = 1U;
         text(8, 59, "WORKING NAME", 1, DIM, BACK);
-        text(8, 105, "SELECT / PRESETS CHOOSE SLOT", 1, DIM, BACK);
         text(8, 224, "HOME CANCEL  EDIT SOUND", 1, DIM, BACK);
     }
     sig = (unsigned)(project_result + 16) | (project_operation << 16);
@@ -1158,10 +1128,7 @@ static __attribute__((noinline)) void preset_draw(void)
     number(8, 65, preset_slot + 1, 2, 2, ACCENT, BACK);
     text(38, 65, "/16", 2, DIM, BACK);
     text(8, 97, project_stored_result < 0 ? "READ ERROR" : project_stored, 2, TEXT, BACK);
-    text(8, 127, "SELECT / PRESETS LOAD", 1, TEXT, BACK);
     text(8, 148, "PLAY LOAD + RUN   SAVE PROJECT", 1, TEXT, BACK);
-    text(8, 170, "WHITE KEYS 1-16 LOAD DIRECTLY", 1, DIM, BACK);
-    text(8, 191, "K1 BANK: USER / FACTORY", 1, DIM, BACK);
     text(8, 213, project_result == GROOVE_PROJECT_EMPTY ? "EMPTY SLOT - CHOOSE ANOTHER" :
          project_result ? "LOAD FAILED - CURRENT KEPT" : "HOME BACK   HOME+SAVE UNDO", 1,
          project_result ? AMBER : DIM, BACK);
@@ -1177,8 +1144,6 @@ static __attribute__((noinline)) void name_draw(void)
         cache->title_cache = 1U;
         text(8, 40, "DX7 PATCH NAME", 1, TEXT, BACK);
         text(8, 120, "SELECT CURSOR  K1 LETTER", 1, TEXT, BACK);
-        text(8, 145, "SAVE STORES WITH PROJECT", 1, DIM, BACK);
-        text(8, 171, "WEB IMPORT / EXPORT .SYX", 1, DIM, BACK);
         text(8, 225, "HOME EXIT  EDIT SOUND", 1, DIM, BACK);
     }
     paint_fill(8, 76, 120, 19, BACK);
@@ -1202,7 +1167,6 @@ static __attribute__((noinline)) void effects_draw(void)
             number(44, 40, track + 1U, 1, 1, ACCENT, BACK);
             text(60, 40, source_names[frame_views[track].type], 1, TEXT, BACK);
         }
-        text(8, 64, "PRESETS: TRACK / SHARED / DELAY", 1, DIM, BACK);
     }
     static const char *const shared[4] = {"REV TIME", "DLY TIME", "FEEDBACK", "RETURN"};
     static const char *const local[4] = {"REV SEND", "DLY SEND", "TRK VOL", "ALL RET"};
@@ -1327,7 +1291,6 @@ static __attribute__((noinline)) void edit_page_draw(unsigned visible)
         text(8, 42, "SELECT SOUND SOURCE", 1, TEXT, BACK);
         text(8, 78, source_names[source_preview], 2, ACCENT, BACK);
         text(8, 120, "SAVE APPLY  HOME CANCEL", 1, TEXT, BACK);
-        text(8, 148, "NEW SOURCE RESETS ITS TIMBRE", 1, DIM, BACK);
         text(8, 165, "DRUM / PITCH CHANGE CLEARS STEPS", 1, AMBER, BACK);
         text(8, 196, source_result ? "NOT ENOUGH MEMORY - RETRY" : "UNDO IN HOLD SEQ MENU", 1, source_result ? AMBER : DIM, BACK);
         text(8, 231, "ALGO / K2 CHOOSE  SAVE APPLY", 1, DIM, BACK);
@@ -1353,11 +1316,7 @@ static __attribute__((noinline)) void edit_page_draw(unsigned visible)
         text(8, 40, "ARPEGGIATOR", 2, ACCENT, BACK);
         text(184, 40, "T", 2, colors[track], BACK);
         number(198, 40, track + 1, 1, 2, colors[track], BACK);
-        text(8, 72, !groove_arp_enabled(track) ? "OFF - TAP ARP TO ENABLE" : groove_arp_setting(track, 5) ? "ON - HOLD LATCHES YOUR CHORD" : "ON - HOLD KEYS TO PLAY", 1, TEXT, BACK);
-        text(8, 96, "SELECT TRACK  K1-K4 ADJUST", 1, DIM, BACK);
-        text(8, 118, "RATE FOLLOWS BPM / MIDI CLOCK", 1, DIM, BACK);
-        text(8, 140, arp_page ? "RELEASE ALL KEYS FOR A NEW CHORD" : groove_pad_count(track) ? "DRUMS: RANGE / GATE UNAVAILABLE" : "UP / DOWN / UP-DOWN / RANDOM", 1, DIM, BACK);
-        text(8, 162, "SETTINGS SAVED WITH PROJECT", 1, DIM, BACK);
+        text(8, 72, !groove_arp_enabled(track) ? "ARP OFF" : groove_arp_setting(track, 5) ? "ARP ON  LATCH" : "ARP ON", 1, TEXT, BACK);
         text(8, 180, arp_page ? "2/2 SWING / HOLD  ALGO PAGE" : "1/2 NOTES  ALGO PAGE", 1, ACCENT, BACK);
         static const char *const rates[] = {"1/4", "1/8", "1/16", "1/32"};
         static const char *const modes[] = {"UP", "DOWN", "UP-DN", "RANDOM"};
@@ -3147,8 +3106,7 @@ static void env_picture(const uint8_t envelope[4], unsigned enabled)
     for (unsigned i = 0; i < 4; ++i) {
         uint16_t c = enabled ? knob_colors[i] : DIM;
         line(px[i], py[i], px[i + 1], py[i + 1], c);
-        line(px[i], py[i] - 1, px[i + 1], py[i + 1] - 1, c);
-        disc(px[i + 1], py[i + 1], 2, c);
+        paint_fill((unsigned)px[i + 1] - 1, (unsigned)py[i + 1] - 1, 3, 3, c);
     }
 }
 /* ---- OP-style LFO picture ------------------------------------------------
@@ -3163,11 +3121,7 @@ static int lfo_value(unsigned shape, uint32_t p, unsigned cycle, unsigned seed)
     case 2: return (int)p - 32768;
     case 3: return p < 32768U ? 32767 : -32767;
     case 4: return op_sin(p);
-    default: {
-        uint32_t h = (cycle + 1U) * 2654435761U ^ (seed * 40503U);
-        h ^= h >> 13; h *= 0x5bd1e995U; h ^= h >> 15;
-        return (int)(h & 65535U) - 32768;
-    }
+    default: return (int)((cycle * 40503U + seed * 977U) & 65535U) - 32768;
     }
 }
 static void lfo_picture(unsigned shape, unsigned cycles, unsigned depth, uint16_t color, unsigned seed)
@@ -3181,10 +3135,7 @@ static void lfo_picture(unsigned shape, unsigned cycles, unsigned depth, uint16_
     for (unsigned x = 0; x < LW; ++x) {
         uint32_t phase = (uint32_t)x * cycles * 65536U / LW;
         int yv = LY - lfo_value(shape, phase, phase >> 16, seed) * amp / 32768;
-        if (x) {
-            line(LX + (int)x - 1, last, LX + (int)x, yv, color);
-            line(LX + (int)x - 1, last + 1, LX + (int)x, yv + 1, color);
-        }
+        if (x) line(LX + (int)x - 1, last, LX + (int)x, yv, color);
         last = yv;
     }
 }
@@ -3197,7 +3148,6 @@ static void reel(int cx, int cy, unsigned angle)
 {
     paint_fill((unsigned)cx - 23, (unsigned)cy - 23, 47, 47, BACK);
     ring(cx, cy, 22, TEXT, BACK);
-    ring(cx, cy, 20, PANEL, BACK);
     disc(cx, cy, 6, TEXT);
     disc(cx, cy, 2, BACK);
     for (unsigned k = 0; k < 3; ++k) {
@@ -3206,7 +3156,6 @@ static void reel(int cx, int cy, unsigned angle)
         int x0 = cx + c * 8 / 32768, y0 = cy + s * 8 / 32768;
         int x1 = cx + c * 17 / 32768, y1 = cy + s * 17 / 32768;
         line(x0, y0, x1, y1, TEXT);
-        line(x0 + 1, y0, x1 + 1, y1, TEXT);
     }
 }
 static void tape_draw(const struct groove_view v[8])

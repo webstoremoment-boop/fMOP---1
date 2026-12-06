@@ -1,0 +1,47 @@
+name: Build firmware
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  firmware:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install JieLi toolchain 2.5.3
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = "$env:RUNNER_TEMP\jl-2.5.3.exe"
+          curl.exe --fail --location --retry 3 --output $exe https://jl-update.oss-cn-shenzhen.aliyuncs.com/2.5.3.exe
+          (Get-FileHash $exe -Algorithm SHA256).Hash
+          # The installer type is not documented; try the common silent switches.
+          foreach ($args in @('/S', '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-', '/quiet /norestart')) {
+            Write-Host "Installer switches: $args"
+            $p = Start-Process -FilePath $exe -ArgumentList $args -PassThru
+            if (-not $p.WaitForExit(900000)) { $p.Kill(); Write-Host 'Installer timed out' }
+            $clang = Get-ChildItem -Path 'C:\JL','C:\Program Files','C:\Program Files (x86)',$env:LOCALAPPDATA -Filter clang.exe -Recurse -ErrorAction SilentlyContinue |
+              Where-Object { $_.FullName -match 'pi32' } | Select-Object -First 1
+            if ($clang) { break }
+          }
+          if (-not $clang) { throw 'JieLi toolchain did not install silently; clang.exe for pi32 not found.' }
+          $pi32 = Split-Path (Split-Path $clang.FullName)
+          Write-Host "Toolchain: $pi32"
+          (Get-FileHash $clang.FullName -Algorithm SHA256).Hash
+          "FM1_PI32_TOOLCHAIN=$pi32" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Build firmware
+        shell: pwsh
+        run: ./sdk/Build.ps1 -FirmwareOnly -Toolchain $env:FM1_PI32_TOOLCHAIN
+
+      - name: Upload firmware
+        uses: actions/upload-artifact@v4
+        with:
+          name: fMOP-1-firmware
+          path: |
+            build/dx7/generated/*.fwsc
+            build/dx7/generated/*.fw
+          if-no-files-found: error

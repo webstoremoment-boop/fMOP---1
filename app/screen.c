@@ -649,32 +649,52 @@ static __attribute__((noinline)) void steps(const struct groove_view *v)
             number(37 + p * 57, 54, p * 16 + 16, 2, 1, p == first / 16 ? BACK : DIM, bg);
         }
     }
-    uint64_t lane = groove_pad_count(track) != 0 ? groove_drum_steps(track, drum) : v->active_steps;
+    /* OP-style sequencer: sixteen columns. Melodic tracks are a small
+     * piano roll scaled to this page's notes; drum tracks show one lane per
+     * pad, the selected pad highlighted. Orange marks the playhead and white
+     * underlines the cursor. */
+    unsigned pads = groove_pad_count(track);
+    if (pads > 16) pads = 16;
+    unsigned lo = 127, hi = 0;
+    uint64_t lane = pads ? groove_drum_steps(track, drum) : v->active_steps;
+    if (!pads)
+        for (unsigned i = 0; i < 16; ++i)
+            if ((lane >> (first + i)) & 1U) {
+                if (frame_step_notes[i] < lo) lo = frame_step_notes[i];
+                if (frame_step_notes[i] > hi) hi = frame_step_notes[i];
+            }
+    if (lo > hi) lo = hi = 60;
+    if (hi - lo < 12) { unsigned mid = (lo + hi) / 2; lo = mid < 6 ? 0 : mid - 6; hi = lo + 12; }
     for (unsigned i = 0; i < 16; ++i) {
-        unsigned step = first + i;
-        unsigned x = 8 + (i % 4) * 57, y = 72 + (i / 4) * 29;
-        if (paint_rendering && (y >= paint_top + PAINT_ROWS || y + 25 <= paint_top)) continue;
-        unsigned on = (unsigned)((lane >> step) & 1U), head = v->playing && v->play_step == step;
-        uint32_t sig = step | (on << 6) | (head << 7) | ((step == cursor) << 8) |
-                       ((uint32_t)frame_step_notes[i] << 9) | (track << 16) | (drum << 19);
+        unsigned step = first + i, x = 8 + i * 14;
+        unsigned in = step < v->sequence_length, head = v->playing && v->play_step == step;
+        uint32_t sig = step | (in << 6) | (head << 7) | ((step == cursor) << 8) | (track << 9) | (drum << 12);
+        if (pads) {
+            for (unsigned d = 0; d < pads; ++d)
+                sig = sig * 3U + (unsigned)((groove_drum_steps(track, d) >> step) & 1U);
+        } else
+            sig = sig * 131U + (((lane >> step) & 1U) ? frame_step_notes[i] + 1U : 0U) + (lo << 8) + (hi << 16);
         if (sig == cache->tile_cache[i])
             continue;
         cache->tile_cache[i] = sig;
-        uint16_t bg = on ? colors[track] : PANEL, fg = on ? BACK : TEXT;
-        paint_fill(x, y, 53, 25, bg);
-        if (step == cursor)
-            frame(x, y, 53, 25, TEXT);
-        if (head)
-            paint_fill(x, y, 53, 3, GREEN);
-        number(x + 5, y + 5, step + 1, 2, 1, fg, bg);
-        char label[12];
-        if (!on)
-            strcpy(label, "-");
-        else if (groove_pad_count(track) != 0)
-            strcpy(label, "HIT");
-        else
-            note_name(frame_step_notes[i], label);
-        text(x + 25, y + 14, label, 1, fg, bg);
+        paint_fill(x, 68, 14, 116, BACK);
+        paint_fill(x + 1, 70, 12, 104, in ? (i % 4 == 0 ? PANEL : 0x0861) : BACK);
+        if (head) paint_fill(x + 1, 68, 12, 2, knob_colors[3]);
+        if (pads) {
+            unsigned lh = 104 / pads;
+            if (lh > 13) lh = 13;
+            for (unsigned d = 0; d < pads; ++d) {
+                unsigned y = 70 + d * lh;
+                if (d == drum) paint_fill(x, y, 14, lh, 0x2124);
+                if ((groove_drum_steps(track, d) >> step) & 1U)
+                    paint_fill(x + 2, y + 1, 10, lh > 3 ? lh - 2 : 1, d == drum ? colors[track] : TEXT);
+            }
+        } else if ((lane >> step) & 1U) {
+            unsigned note = frame_step_notes[i];
+            unsigned y = 166 - (note - lo) * 92U / (hi - lo);
+            paint_fill(x + 1, y, 12, 6, step == cursor ? TEXT : colors[track]);
+        }
+        if (step == cursor) paint_fill(x + 1, 176, 12, 3, TEXT);
     }
 }
 static unsigned fm_parameter(unsigned col)
@@ -687,6 +707,9 @@ static unsigned fm_parameter(unsigned col)
 static void algorithm_draw(unsigned algorithm, unsigned muted);
 static void op_synth_draw(void);
 static void tape_draw(const struct groove_view v[8]);
+static void reel(int cx, int cy, unsigned angle);
+static void pad_shape(unsigned kind, int cx, int cy, int r, uint16_t color);
+static void disc(int cx, int cy, int r, uint16_t color);
 static void lfo_picture(unsigned shape, unsigned cycles, unsigned depth, uint16_t color, unsigned seed);
 static void env_picture(const uint8_t envelope[4], unsigned enabled);
 static __attribute__((noinline, cold, minsize)) void fm_draw(const uint8_t patch[156], const struct groove_fm_controls *controls)
@@ -920,41 +943,65 @@ static __attribute__((noinline)) void tone_draw(const uint8_t values[GROOVE_TONE
         }
     } else {
         unsigned count = type == GROOVE_SAMPLE ? groove_pad_count(track) : GROOVE_DRUMS + (page != FM_ENV);
+        if (count > 12) count = 12;
         for (unsigned i = 0; i < count; ++i) {
             unsigned selected = i == part;
             if (cache->tile_cache[i] == selected)
                 continue;
             cache->tile_cache[i] = selected;
-            unsigned x = 8 + (i % 4) * 57, y = 74 + (i / 4) * 25;
-            uint16_t bg = selected ? colors[track] : PANEL;
-            paint_fill(x, y, 53, 22, bg);
-            text(x + 4, y + 8, groove_pad_label(track, i), 1, selected ? BACK : TEXT, bg);
+            unsigned x = 8 + (i % 4) * 57, y = 70 + (i / 4) * 35;
+            paint_fill(x, y, 53, 34, selected ? 0x2124 : BACK);
+            /* Each pad is a shape; the selected one fills with the track colour. */
+            unsigned kind = type == GROOVE_808 && i == GROOVE_DRUMS ? 8 : i % 8;
+            pad_shape(kind, (int)x + 26, (int)y + 12, 9, selected ? colors[track] : DIM);
+            const char *label = groove_pad_label(track, i);
+            unsigned n = (unsigned)strlen(label); if (n > 8) n = 8;
+            char shown[9]; memcpy(shown, label, n); shown[n] = 0;
+            text(x + 27 - n * 3, y + 25, shown, 1, selected ? TEXT : DIM, selected ? 0x2124 : BACK);
         }
     }
 }
 static __attribute__((noinline)) void mix_draw(const struct groove_view v[8])
 {
+    /* OP-style mixer: eight vertical faders. The four the knobs control
+     * (this track's bank) wear K1-K4's colours. */
     if (paint_rendering && (paint_top >= 184 || paint_top + PAINT_ROWS <= 32)) return;
     unsigned bank = track / 4;
     if (cache->title_cache != bank) {
         cache->title_cache = bank;
-        paint_fill(0, 32, 240, 33, BACK);
-        text(8, 35, "MIX  8 TRACKS", 1, TEXT, BACK);
-        text(8, 51, "KEYS 1-8 MUTE  9-16 SOLO", 1, DIM, BACK);
+        paint_fill(0, 32, 240, 30, BACK);
+        text(8, 35, "MIXER", 1, TEXT, BACK);
+        text(50, 35, bank ? "K1-K4 = T5-8" : "K1-K4 = T1-4", 1, DIM, BACK);
+        text(8, 49, "KEYS 1-8 MUTE  9-16 SOLO", 1, DIM, BACK);
     }
-    for (unsigned i = 0; i < 16; ++i) {
-        unsigned t = i & 7U, on = i < 8 ? v[t].muted : v[t].solo;
-        uint32_t sig = on | ((t == track) << 1);
-        if (sig == cache->tile_cache[i])
-            continue;
-        cache->tile_cache[i] = sig;
-        unsigned x = 8 + (i % 4) * 57, y = 72 + (i / 4) * 29;
-        uint16_t bg = on ? colors[t] : PANEL;
-        paint_fill(x, y, 53, 25, bg);
-        if (t == track)
-            frame(x, y, 53, 25, TEXT);
-        text(x + 7, y + 5, i < 8 ? "MUTE" : "SOLO", 1, on ? BACK : DIM, bg);
-        number(x + 37, y + 5, t + 1, 1, 1, on ? BACK : colors[t], bg);
+    for (unsigned t = 0; t < 8; ++t) {
+        unsigned x = 8 + t * 29, knobbed = t / 4 == bank;
+        uint16_t tc = knobbed ? knob_colors[t & 3U] : colors[t];
+        unsigned vol = v[t].volume > 127 ? 127 : v[t].volume;
+        uint32_t sig = vol | (v[t].muted << 7) | (v[t].solo << 8) | ((t == track) << 9) | (knobbed << 10);
+        if (sig != cache->tile_cache[t]) {
+            cache->tile_cache[t] = sig;
+            paint_fill(x, 62, 26, 122, BACK);
+            /* Mute and solo lamps. */
+            paint_fill(x, 63, 12, 10, v[t].muted ? AMBER : PANEL);
+            text(x + 3, 65, "M", 1, v[t].muted ? BACK : DIM, v[t].muted ? AMBER : PANEL);
+            paint_fill(x + 14, 63, 12, 10, v[t].solo ? GREEN : PANEL);
+            text(x + 17, 65, "S", 1, v[t].solo ? BACK : DIM, v[t].solo ? GREEN : PANEL);
+            /* Fader: slot, fill and cap. */
+            unsigned h = vol * 88U / 127U, top = 166 - h;
+            paint_fill(x + 9, 78, 2, 88, PANEL);
+            if (h) paint_fill(x + 7, top, 6, h, v[t].muted ? DIM : tc);
+            paint_fill(x + 2, top > 78 ? top - 2 : 76, 16, 3, t == track ? TEXT : v[t].muted ? DIM : tc);
+            if (t == track) frame(x, 170, 20, 12, TEXT);
+            number(x + 7, 172, t + 1, 1, 1, knobbed ? tc : colors[t], BACK);
+        }
+        unsigned meter = v[t].audible ? (v[t].level * 22U + 63U) / 127U : 0;
+        if (meter > 22) meter = 22;
+        if (meter != cache->meter_cache[t]) {
+            cache->meter_cache[t] = meter;
+            for (unsigned k = 0; k < 22; ++k)
+                paint_fill(x + 21, 164 - k * 4, 4, 3, k < meter ? (k >= 19 ? AMBER : TEXT) : PANEL);
+        }
     }
 }
 static void radio_line(unsigned slot, unsigned y, const char *value, uint16_t color)
@@ -1340,20 +1387,22 @@ static __attribute__((noinline)) void edit_page_draw(unsigned visible)
 }
 static __attribute__((noinline, cold, minsize)) void boot_draw(void)
 {
+    /* Start-up: the reels spin up, then the four knob colours light in turn. */
     if (cache->title_cache != 0) {
         cache->title_cache = 0;
-        text(86, 48, "FM1", 4, TEXT, BACK);
-        text(81, 98, "OFFICIAL OPEN", 1, ACCENT, BACK);
-        text((240 - 12 * (sizeof FM1_RELEASE_VERSION - 1)) / 2, 120,
-             FM1_RELEASE_VERSION, 2, TEXT, BACK);
-        text(102, 208, "M-VAVE", 1, DIM, BACK);
+        text(84, 26, "FMOP-1", 2, TEXT, BACK);
+        paint_fill(70, 122, 100, 1, DIM);
+        text(57, 196, "BASED ON FM1 OPEN", 1, DIM, BACK);
+        text((240 - 6 * (sizeof FM1_RELEASE_VERSION - 1)) / 2, 208, FM1_RELEASE_VERSION, 1, DIM, BACK);
+        text(102, 222, "M-VAVE", 1, DIM, BACK);
     }
     if (cache->middle_cache == boot_phase) return;
     cache->middle_cache = boot_phase;
-    static const uint8_t height[8] = {8, 18, 30, 42, 42, 30, 18, 8};
-    for (unsigned i = 0; i < 8; ++i)
-        paint_fill(58 + 16 * i, 166 - height[i] / 2, 12, height[i],
-                   i < boot_phase ? colors[i] : PANEL);
+    unsigned spin = boot_phase * boot_phase * 1800U;
+    reel(70, 98, spin);
+    reel(170, 98, spin + 9000U);
+    for (unsigned i = 0; i < 4; ++i)
+        disc(84 + (int)i * 24, 160, 7, boot_phase >= 4 + i ? knob_colors[i] : PANEL);
 }
 static void draw_page_body(const struct fm1_ble_status *ble)
 {
@@ -2831,7 +2880,7 @@ const void *groove_screen_web_targets(void)
             unsigned on = i < 8 ? row.muted : row.solo;
             char label[16] = "T1 MUTE"; label[1] += i & 7U;
             if (i >= 8) memcpy(label + 3, "SOLO", 4);
-            web_target(8 + i % 4 * 57, 72 + i / 4 * 29, 53, 25, 7, i >= 8, i & 7U, label, on, on ? "ON" : "OFF");
+            web_target(8 + (i & 7U) * 29 + (i >= 8 ? 14 : 0), 63, 12, 10, 7, i >= 8, i & 7U, label, on, on ? "ON" : "OFF");
         }
     }
     return web_targets;
@@ -3305,5 +3354,45 @@ static void tape_draw(const struct groove_view v[8])
             paint_fill(228, y, 6, 9, PANEL);
             if (meter) paint_fill(228, y + 9 - meter, 6, meter, v[t].level >= 124 ? AMBER : colors[t]);
         }
+    }
+}
+
+/* ---- OP-style pad shapes -------------------------------------------------
+ * 0 disc, 1 square, 2 triangle, 3 diamond, 4 ring, 5 bars, 6 cross,
+ * 7 dots, 8 kit (a 2x2 grid). All fit inside a 2r+1 box. */
+static void pad_shape(unsigned kind, int cx, int cy, int r, uint16_t color)
+{
+    switch (kind) {
+    case 0: disc(cx, cy, r, color); break;
+    case 1: paint_fill((unsigned)(cx - r + 1), (unsigned)(cy - r + 1), (unsigned)(2 * r - 1), (unsigned)(2 * r - 1), color); break;
+    case 2:
+        for (int dy = -r; dy <= r; ++dy) {
+            int w = (dy + r) / 2;
+            paint_fill((unsigned)(cx - w), (unsigned)(cy + dy), (unsigned)(2 * w + 1), 1, color);
+        }
+        break;
+    case 3:
+        for (int dy = -r; dy <= r; ++dy) {
+            int w = r - (dy < 0 ? -dy : dy);
+            paint_fill((unsigned)(cx - w), (unsigned)(cy + dy), (unsigned)(2 * w + 1), 1, color);
+        }
+        break;
+    case 4: disc(cx, cy, r, color); disc(cx, cy, r - 3, BACK); break;
+    case 5:
+        for (int k = 0; k < 3; ++k)
+            paint_fill((unsigned)(cx - r), (unsigned)(cy - r + 1 + k * 7), (unsigned)(2 * r + 1), 3, color);
+        break;
+    case 6:
+        paint_fill((unsigned)(cx - r), (unsigned)(cy - 2), (unsigned)(2 * r + 1), 5, color);
+        paint_fill((unsigned)(cx - 2), (unsigned)(cy - r), 5, (unsigned)(2 * r + 1), color);
+        break;
+    case 7:
+        for (int k = 0; k < 3; ++k) disc(cx - r + 3 + k * (r - 3), cy + (k == 1 ? -3 : 3), 3, color);
+        break;
+    default:
+        for (int k = 0; k < 4; ++k)
+            paint_fill((unsigned)(cx - r + (k & 1) * (r + 1)), (unsigned)(cy - r + (k >> 1) * (r + 1)),
+                       (unsigned)r, (unsigned)r, color);
+        break;
     }
 }

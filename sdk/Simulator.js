@@ -470,11 +470,12 @@
       };
       if(state[1]===0){
         for(let t=0;t<8;t++){
-          target(5,48+t*18,72,16,'轨道 '+(t+1),()=>select(t,6));
+          target(2,99+t*11,16,10,'轨道 '+(t+1),()=>select(t,6));
+          const length=state[209+t]||64,sw=Math.max(3,Math.floor(192/length));
           for(let i=0;i<16;i++){
             const step=screen.first+i;
-            if(step>=state[209+t])continue;
-            target(80+i*8,48+t*18,8,16,'T'+(t+1)+' / STEP '+(step+1),async()=>{await select(t,6);await request('step',{index:step});}).tabIndex=-1;
+            if(step>=length)continue;
+            target(20+step*sw,99+t*11,sw,10,'T'+(t+1)+' / STEP '+(step+1),async()=>{await select(t,6);await request('step',{index:step});}).tabIndex=-1;
           }
         }
       }else if(state[1]===1){
@@ -482,10 +483,10 @@
         for(let p=0;p<4;p++)if(p*16<length)target(8+p*57,50,53,14,'PAGE '+(p+1),()=>request('step',{index:p*16}));
         for(let i=0;i<16;i++){
           const step=screen.first+i;if(step>=length)continue;
-          const cell=target(8+(i%4)*57,72+Math.floor(i/4)*29,53,25,'STEP '+(step+1),()=>request('step',{index:step,toggle:true}));
+          const cell=target(8+i*14,68,14,112,'STEP '+(step+1),()=>request('step',{index:step,toggle:true}));
           cell.dataset.lcdStep=step;
           cell.addEventListener('keydown',event=>{
-            const delta={ArrowLeft:-1,ArrowRight:1,ArrowUp:-4,ArrowDown:4}[event.code];if(!delta)return;
+            const delta={ArrowLeft:-1,ArrowRight:1,ArrowUp:-1,ArrowDown:1}[event.code];if(!delta)return;
             event.preventDefault();event.stopPropagation();
             const next=Math.max(screen.first,Math.min(screen.first+15,length-1,step+delta));
             host.querySelector('[data-lcd-step="'+next+'"]')?.focus();

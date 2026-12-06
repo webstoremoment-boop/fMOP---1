@@ -32,6 +32,17 @@ unchanged; only `app/screen.c` is modified.
 - **LFO pages (DX7 and track LFO).** A drawn waveform shows the shape, rate and
   depth, with pitch and amp depth meters on the DX7 page.
 - **Other engines (303, PSG, pluck).** Parameter bars use the knob colours.
+- **Drums and sampler.** Each pad is a shape (disc, square, triangle, diamond,
+  ring, bars, cross, dots, plus a grid for kit settings). The selected pad
+  fills with the track colour.
+- **Mixer (GLO).** Eight vertical faders with mute and solo lamps and level
+  meters. The four faders the knobs control are drawn in K1-K4's colours.
+- **Sequencer (SEQ).** Sixteen columns instead of tiles. Melodic tracks get a
+  small piano roll scaled to the page's notes. Drum tracks get one lane per
+  pad, with the selected pad highlighted. The playhead is orange and the
+  cursor is underlined in white.
+- **Start-up.** The reels spin up, then the four knob colours light in turn.
+  The M-VAVE credit and version stay on screen.
 
 All sounds, sequencing, MIDI and file formats are unchanged from FM1 Open V14.
 

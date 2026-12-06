@@ -55,6 +55,15 @@ jobs:
         timeout-minutes: 30
         run: ./sdk/Build.ps1 -FirmwareOnly -Toolchain $env:FM1_PI32_TOOLCHAIN
 
+      - name: Size report
+        if: always()
+        shell: pwsh
+        run: |
+          $elf = Get-ChildItem build -Filter *.elf -Recurse | Select-Object -First 1
+          if (-not $elf) { Write-Host 'No ELF produced'; exit 0 }
+          $nm = Join-Path $env:FM1_PI32_TOOLCHAIN 'bin/llvm-nm.exe'
+          & $nm --print-size --size-sort --radix=d $elf.FullName | Select-Object -Last 120
+
       - name: Upload firmware
         uses: actions/upload-artifact@v4
         with:

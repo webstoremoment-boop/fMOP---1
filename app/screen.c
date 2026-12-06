@@ -952,7 +952,7 @@ static __attribute__((noinline)) void tone_draw(const uint8_t values[GROOVE_TONE
             unsigned x = 8 + (i % 4) * 57, y = 70 + (i / 4) * 35;
             paint_fill(x, y, 53, 34, selected ? 0x2124 : BACK);
             /* Each pad is a shape; the selected one fills with the track colour. */
-            unsigned kind = type == GROOVE_808 && i == GROOVE_DRUMS ? 8 : i % 8;
+            unsigned kind = i;
             pad_shape(kind, (int)x + 26, (int)y + 12, 9, selected ? colors[track] : DIM);
             const char *label = groove_pad_label(track, i);
             unsigned n = (unsigned)strlen(label); if (n > 8) n = 8;
@@ -972,7 +972,8 @@ static __attribute__((noinline)) void mix_draw(const struct groove_view v[8])
         paint_fill(0, 32, 240, 30, BACK);
         text(8, 35, "MIXER", 1, TEXT, BACK);
         text(50, 35, bank ? "K1-K4 = T5-8" : "K1-K4 = T1-4", 1, DIM, BACK);
-        text(8, 49, "KEYS 1-8 MUTE  9-16 SOLO", 1, DIM, BACK);
+        text(8, 49, "MUTE", 1, AMBER, BACK);
+        text(38, 49, "SOLO", 1, GREEN, BACK);
     }
     for (unsigned t = 0; t < 8; ++t) {
         unsigned x = 8 + t * 29, knobbed = t / 4 == bank;
@@ -984,9 +985,7 @@ static __attribute__((noinline)) void mix_draw(const struct groove_view v[8])
             paint_fill(x, 62, 26, 122, BACK);
             /* Mute and solo lamps. */
             paint_fill(x, 63, 12, 10, v[t].muted ? AMBER : PANEL);
-            text(x + 3, 65, "M", 1, v[t].muted ? BACK : DIM, v[t].muted ? AMBER : PANEL);
             paint_fill(x + 14, 63, 12, 10, v[t].solo ? GREEN : PANEL);
-            text(x + 17, 65, "S", 1, v[t].solo ? BACK : DIM, v[t].solo ? GREEN : PANEL);
             /* Fader: slot, fill and cap. */
             unsigned h = vol * 88U / 127U, top = 166 - h;
             paint_fill(x + 9, 78, 2, 88, PANEL);
@@ -995,12 +994,12 @@ static __attribute__((noinline)) void mix_draw(const struct groove_view v[8])
             if (t == track) frame(x, 170, 20, 12, TEXT);
             number(x + 7, 172, t + 1, 1, 1, knobbed ? tc : colors[t], BACK);
         }
-        unsigned meter = v[t].audible ? (v[t].level * 22U + 63U) / 127U : 0;
-        if (meter > 22) meter = 22;
+        unsigned meter = v[t].audible ? (v[t].level * 88U + 63U) / 127U : 0;
+        if (meter > 88) meter = 88;
         if (meter != cache->meter_cache[t]) {
             cache->meter_cache[t] = meter;
-            for (unsigned k = 0; k < 22; ++k)
-                paint_fill(x + 21, 164 - k * 4, 4, 3, k < meter ? (k >= 19 ? AMBER : TEXT) : PANEL);
+            paint_fill(x + 21, 78, 3, 88 - meter, PANEL);
+            paint_fill(x + 21, 166 - meter, 3, meter, TEXT);
         }
     }
 }
@@ -3078,8 +3077,9 @@ static unsigned op_targets(const uint8_t *layout, unsigned i)
     }
     return mask;
 }
-enum { WAVE_X = 128, WAVE_W = 104, WAVE_Y = 103, WAVE_H = 30 };
-static void op_wave(const uint8_t *patch, const uint8_t *layout, unsigned muted, int out[WAVE_W])
+enum { WAVE_W = 224, WAVE_H = 16 };
+static int16_t op_wave_buffer[WAVE_W];
+static void op_wave(const uint8_t *patch, const uint8_t *layout, unsigned muted, int16_t out[WAVE_W])
 {
     int amp[6], last[6] = {0};
     uint32_t ratio[6];
@@ -3093,7 +3093,7 @@ static void op_wave(const uint8_t *patch, const uint8_t *layout, unsigned muted,
     for (unsigned i = 0; i < 6; ++i) carriers += !(layout[i * 2] & 15);
     int peak = 1;
     for (unsigned x = 0; x < WAVE_W; ++x) {
-        uint32_t base = (uint32_t)x * 2U * 65536U / WAVE_W; /* two periods */
+        uint32_t base = (uint32_t)x * 3U * 65536U / WAVE_W; /* three periods */
         int mod[6] = {0}, value[6] = {0}, sum = 0;
         for (int row = 3; row >= 0; --row)
             for (unsigned i = 0; i < 6; ++i) {
@@ -3107,80 +3107,28 @@ static void op_wave(const uint8_t *patch, const uint8_t *layout, unsigned muted,
                     if (to & (1U << j)) mod[j] += value[i] * 4;
                 if (!row) sum += value[i];
             }
-        out[x] = carriers ? sum / (int)carriers : 0;
-        if (out[x] > peak) peak = out[x];
-        if (-out[x] > peak) peak = -out[x];
+        int o = carriers ? sum / (int)carriers : 0;
+        out[x] = (int16_t)o;
+        if (o > peak) peak = o;
+        if (-o > peak) peak = -o;
     }
     /* Normalise so quiet voices still show their shape. */
-    for (unsigned x = 0; x < WAVE_W; ++x) out[x] = out[x] * WAVE_H / peak;
+    for (unsigned x = 0; x < WAVE_W; ++x) out[x] = (int16_t)(out[x] * WAVE_H / peak);
 }
 static void op_synth_draw(void)
 {
-    const uint8_t *patch = frame_patch, *layout = algorithms[patch[134] & 31U];
-    unsigned muted = frame_controls.operators;
-    uint16_t blue = knob_colors[0], green = knob_colors[1], white = knob_colors[2], orange = knob_colors[3];
-    /* Title: track, voice number and name. */
+    const uint8_t *patch = frame_patch;
     text(8, 36, "T", 1, colors[track], BACK);
     number(14, 36, track + 1, 1, 1, colors[track], BACK);
-    text(30, 36, "SYNTH  DX7", 1, DIM, BACK);
     number(178, 36, frame_views[track].program + 1, 3, 1, TEXT, BACK);
-    text(196, 36, "/128", 1, DIM, BACK);
     char name[11]; memcpy(name, patch + 145, 10); name[10] = 0;
-    for (unsigned i = 0; i < 10; ++i) if (name[i] < 32 || name[i] > 126) name[i] = '?';
-    text(8, 48, name, 2, TEXT, BACK);
-    if (frame_views[track].modified) text(134, 48, "*", 2, orange, BACK);
-    /* Algorithm constellation (K1). */
-    enum { AX = 16, AS = 19, AY = 126, AR = 16, BUS = 138 };
-    int left = 239, right = 0;
-    for (unsigned i = 0; i < 6; ++i) {
-        int x = AX + (layout[i * 2] >> 4) * AS, y = AY - (int)(layout[i * 2] & 15) * AR;
-        unsigned to = op_targets(layout, i);
-        for (unsigned j = 0; j < 6; ++j)
-            if (to & (1U << j)) {
-                int tx = AX + (layout[j * 2] >> 4) * AS, ty = AY - (int)(layout[j * 2] & 15) * AR;
-                line(x, y, x, y + AR / 2, DIM); line(x, y + AR / 2, tx, y + AR / 2, DIM); line(tx, y + AR / 2, tx, ty, DIM);
-            }
-        if (!(layout[i * 2] & 15)) {
-            line(x, y, x, BUS, DIM);
-            if (x < left) left = x;
-            if (x > right) right = x;
-        }
-        if (layout[i * 2 + 1] & 15) { /* feedback loop (K2) */
-            int r = 7, lift = 2 + (patch[135] & 7) * 2;
-            line(x + r, y, x + r + 3, y, green); line(x + r + 3, y, x + r + 3, y - r - lift / 2, green);
-            line(x + r + 3, y - r - lift / 2, x, y - r - lift / 2, green); line(x, y - r - lift / 2, x, y - r, green);
-        }
-    }
-    line(left, BUS, right, BUS, DIM);
-    disc((left + right) / 2, BUS + 4, 2, white);
-    for (unsigned i = 0; i < 6; ++i) {
-        int x = AX + (layout[i * 2] >> 4) * AS, y = AY - (int)(layout[i * 2] & 15) * AR;
-        unsigned level = patch[(5 - i) * 21 + 16];
-        int r = 2 + (int)(level > 99 ? 99 : level) * 4 / 99;
-        unsigned carrier = !(layout[i * 2] & 15);
-        if (muted & (1U << i)) ring(x, y, 6, DIM, BACK);
-        else if (carrier) { disc(x, y, 6, BACK); ring(x, y, 6, white, BACK); disc(x, y, r - 2 > 0 ? r - 2 : 1, white); }
-        else { disc(x, y, 6, BACK); disc(x, y, r, blue); }
-    }
-    /* One computed period pair of the voice (white), in a framed scope. */
-    frame(WAVE_X - 4, WAVE_Y - WAVE_H - 6, WAVE_W + 8, 2 * WAVE_H + 13, PANEL);
-    paint_fill(WAVE_X, WAVE_Y, WAVE_W, 1, PANEL);
-    static int wave[WAVE_W]; /* off the UI task stack */
-    op_wave(patch, layout, muted, wave);
+    text(30, 36, name, 1, frame_views[track].modified ? AMBER : TEXT, BACK);
+    /* Two computed periods of the voice (white), then the algorithm (K1). */
+    paint_fill(8, 68, 224, 1, PANEL);
+    op_wave(patch, algorithms[patch[134] & 31U], frame_controls.operators, op_wave_buffer);
     for (unsigned x = 1; x < WAVE_W; ++x)
-        line(WAVE_X + (int)x - 1, WAVE_Y - wave[x - 1], WAVE_X + (int)x, WAVE_Y - wave[x], white);
-    /* Transpose ruler (K3): -24..+24 semitones, a tick per octave. */
-    int transpose = (int)patch[144] - 24, tx = 16 + (transpose + 24) * 96 / 48;
-    paint_fill(16, 160, 97, 1, PANEL);
-    for (int i = 0; i <= 4; ++i) paint_fill((unsigned)(16 + i * 24), 156, 1, 9, i == 2 ? DIM : PANEL);
-    paint_fill((unsigned)tx - 1, 153, 3, 15, white);
-    text(16, 172, "TRANSPOSE", 1, DIM, BACK);
-    /* Track level (K4). */
-    unsigned level = frame_views[track].volume > 127 ? 127 : frame_views[track].volume;
-    paint_fill(WAVE_X, 156, WAVE_W, 9, PANEL);
-    paint_fill(WAVE_X, 156, level * WAVE_W / 127U, 9, orange);
-    text(WAVE_X, 172, "LEVEL", 1, DIM, BACK);
-    (void)blue;
+        line(8 + (int)x - 1, 68 - op_wave_buffer[x - 1], 8 + (int)x, 68 - op_wave_buffer[x], TEXT);
+    algorithm_draw(patch[134], frame_controls.operators);
 }
 
 /* ---- OP-style envelope ---------------------------------------------------
@@ -3188,25 +3136,20 @@ static void op_synth_draw(void)
 static void env_picture(const uint8_t envelope[4], unsigned enabled)
 {
     text(8, 80, enabled ? "ADSR ON" : "ADSR OFF", 1, enabled ? TEXT : DIM, BACK);
-    text(8, 95, enabled ? "AMPLITUDE SHAPE" : "PREVIEW / BYPASSED", 1, DIM, BACK);
     /* Match adsr_config_set's millisecond/level mapping. Sustain has an
      * illustrative 400 ms hold; it lasts until the key is released. */
     unsigned a = 8U * envelope[0], d = 100U + 8U * envelope[1];
     unsigned r = 100U + 19U * envelope[3], total = a + d + 400U + r;
-    int x1 = 20 + a * 200U / total, x2 = 20 + (a + d) * 200U / total;
-    int x3 = 20 + (a + d + 400U) * 200U / total;
     int y = 167 - (100U + 7U * envelope[2]) * 53U / 1000U;
-    paint_fill(20, 168, 201, 1, PANEL);
-    for (int k = 0; k < 2; ++k) { /* two pixels wide */
-        line(20, 167 - k, x1, 114 - k, enabled ? knob_colors[0] : DIM);
-        line(x1, 114 - k, x2, y - k, enabled ? knob_colors[1] : DIM);
-        line(x2, y - k, x3, y - k, enabled ? knob_colors[2] : DIM);
-        line(x3, y - k, 220, 167 - k, enabled ? knob_colors[3] : DIM);
+    int px[5] = {20, 20 + (int)(a * 200U / total), 20 + (int)((a + d) * 200U / total),
+                 20 + (int)((a + d + 400U) * 200U / total), 220};
+    int py[5] = {167, 114, y, y, 167};
+    for (unsigned i = 0; i < 4; ++i) {
+        uint16_t c = enabled ? knob_colors[i] : DIM;
+        line(px[i], py[i], px[i + 1], py[i + 1], c);
+        line(px[i], py[i] - 1, px[i + 1], py[i + 1] - 1, c);
+        disc(px[i + 1], py[i + 1], 2, c);
     }
-    disc(x1, 114, 3, enabled ? knob_colors[0] : DIM);
-    disc(x2, y, 3, enabled ? knob_colors[1] : DIM);
-    disc(x3, y, 3, enabled ? knob_colors[2] : DIM);
-    disc(220, 167, 3, enabled ? knob_colors[3] : DIM);
 }
 /* ---- OP-style LFO picture ------------------------------------------------
  * shape: 0 tri, 1 saw down, 2 saw up, 3 square, 4 sine, 5 sample & hold.
@@ -3272,74 +3215,41 @@ static void tape_draw(const struct groove_view v[8])
     const struct groove_view *cur = &v[track];
     unsigned first = step_first(cur);
     char project_name[13]; groove_project_name(project_name); project_name[12] = 0;
-    uint32_t title = signature(track | (cur->type << 3) | ((uint32_t)cur->program << 6) |
-                               ((uint32_t)cur->modified << 13), project_name, 12);
+    uint32_t title = signature(track | ((uint32_t)cur->modified << 3), project_name, 12);
     if (title != cache->title_cache) {
         cache->title_cache = title;
-        cache->tile_cache[0] = cache->tile_cache[1] = ~0U;
+        cache->tile_cache[0] = ~0U;
         paint_fill(0, 32, 240, 64, BACK);
-        unsigned n = 12;
-        while (n && project_name[n - 1] == ' ') --n;
-        project_name[n] = 0;
-        text(120 - n * 3, 38, project_name, 1, ACCENT, BACK);
-        text(102, 52, "T", 1, colors[track], BACK);
-        number(108, 52, track + 1, 1, 1, colors[track], BACK);
-        text(120, 52, cur->modified ? "*" : " ", 1, AMBER, BACK);
-        static const char *const short_names[] = {"DX7", "303", "808", "PSG", "PLUCK", "SAMPLR"};
-        const char *engine = short_names[cur->type < 6 ? cur->type : 0];
-        text(120 - (unsigned)strlen(engine) * 3, 64, engine, 1, DIM, BACK);
-        /* Tape path: from each reel's underside, past the head. */
-        paint_fill(44, 85, 153, 1, DIM);
-        paint_fill(113, 80, 15, 8, TEXT);
-        paint_fill(115, 82, 11, 4, BACK);
+        text(84, 40, project_name, 1, cur->modified ? AMBER : ACCENT, BACK);
+        paint_fill(44, 85, 153, 1, DIM);  /* tape path */
+        frame(113, 80, 15, 8, TEXT);       /* head */
     }
     unsigned angle = cur->playing ? (unsigned)cur->play_step * 3641U : 0U; /* 20 deg a step */
     if (cache->tile_cache[0] != angle) {
         cache->tile_cache[0] = angle;
         reel(44, 61, angle);
-    }
-    unsigned angle2 = cur->playing ? (unsigned)cur->play_step * 2731U + 9000U : 9000U;
-    if (cache->tile_cache[1] != angle2) {
-        cache->tile_cache[1] = angle2;
-        reel(196, 61, angle2);
+        reel(196, 61, angle * 3U / 4U + 9000U);
     }
     for (unsigned t = 0; t < 8; ++t) {
         unsigned y = 99 + t * 11;
         if (paint_rendering && (y >= paint_top + PAINT_ROWS || y + 10 <= paint_top)) continue;
-        unsigned len = v[t].sequence_length ? v[t].sequence_length : 64;
-        unsigned sel = t == track, role = groove_track_role(t);
-        uint32_t seed = len | (v[t].muted << 7) | (v[t].audible << 8) | (sel << 9) |
-            ((uint32_t)(v[t].playing ? v[t].play_step + 1U : 0U) << 10) | ((uint32_t)role << 17) |
-            ((uint32_t)midi_active[t] << 19) | ((uint32_t)v[t].solo << 20);
-        if (sel) seed = seed * 33U + cursor * 64U + first + 1U;
-        uint32_t sig = signature(seed, &v[t].active_steps, sizeof v[t].active_steps);
-        if (sig != cache->row_cache[t]) {
-            cache->row_cache[t] = sig;
-            uint16_t tc = role == GROOVE_TRACK_OFF ? PANEL : colors[t];
-            paint_fill(2, y, 238, 10, BACK);
-            paint_fill(3, y, 13, 10, sel ? tc : BACK);
-            number(7, y + 1, t + 1, 1, 1, sel ? BACK : midi_active[t] ? GREEN : tc, sel ? tc : BACK);
-            unsigned sw = 192U / len;
-            if (sw < 3) sw = 3;
-            unsigned span = sw * len;
-            paint_fill(20, y + 9, span, 1, PANEL);
-            if (sel && first < len) paint_fill(20 + first * sw, y, (first + 16 > len ? len - first : 16) * sw, 9, PANEL);
-            uint16_t on = role == GROOVE_TRACK_OFF || !v[t].audible ? DIM : tc;
-            for (unsigned st = 0; st < len; ++st)
-                if ((v[t].active_steps >> st) & 1U)
-                    paint_fill(20 + st * sw, y + 1, sw > 3 ? sw - 1 : 2, 7, on);
-            if (sel && cursor < len) paint_fill(20 + cursor * sw, y + 8, sw, 2, TEXT);
-            if (v[t].playing && v[t].play_step < len)
-                paint_fill(20 + v[t].play_step * sw + sw / 2, y, 1, 10, knob_colors[3]);
-            if (v[t].muted || v[t].solo)
-                text(216, y + 1, v[t].solo ? "S" : "M", 1, v[t].solo ? GREEN : AMBER, BACK);
-        }
-        unsigned meter = v[t].audible ? (v[t].level * 8U + 63U) / 127U : 0;
-        if (meter > 8) meter = 8;
-        if (meter != cache->meter_cache[t]) {
-            cache->meter_cache[t] = meter;
-            paint_fill(228, y, 6, 9, PANEL);
-            if (meter) paint_fill(228, y + 9 - meter, 6, meter, v[t].level >= 124 ? AMBER : colors[t]);
+        unsigned len = v[t].sequence_length ? v[t].sequence_length : 64, sel = t == track;
+        unsigned dim = groove_track_role(t) == GROOVE_TRACK_OFF || !v[t].audible;
+        unsigned head = v[t].playing ? v[t].play_step + 1U : 0U;
+        uint32_t sig = signature(len | (dim << 7) | (sel << 8) | (head << 9) | ((uint32_t)midi_active[t] << 16) |
+                                 (sel ? (cursor << 17) | ((uint32_t)first << 24) : 0U),
+                                 &v[t].active_steps, sizeof v[t].active_steps);
+        if (sig == cache->row_cache[t]) continue;
+        cache->row_cache[t] = sig;
+        uint16_t tc = dim ? DIM : colors[t];
+        unsigned sw = len > 48 ? 3 : 192U / len;
+        paint_fill(2, y, 238, 10, sel ? PANEL : BACK);
+        number(7, y + 1, t + 1, 1, 1, midi_active[t] ? GREEN : tc, sel ? PANEL : BACK);
+        for (unsigned st = 0; st < len; ++st) {
+            unsigned x = 20 + st * sw;
+            if ((v[t].active_steps >> st) & 1U) paint_fill(x, y + 1, sw - 1, 7, tc);
+            if (sel && st == cursor) paint_fill(x, y + 8, sw, 2, TEXT);
+            if (st + 1U == head) paint_fill(x + sw / 2, y, 1, 10, knob_colors[3]);
         }
     }
 }
@@ -3349,37 +3259,15 @@ static void tape_draw(const struct groove_view v[8])
  * 7 dots, 8 kit (a 2x2 grid). All fit inside a 2r+1 box. */
 static void pad_shape(unsigned kind, int cx, int cy, int r, uint16_t color)
 {
-    switch (kind) {
-    case 0: disc(cx, cy, r, color); break;
-    case 1: paint_fill((unsigned)(cx - r + 1), (unsigned)(cy - r + 1), (unsigned)(2 * r - 1), (unsigned)(2 * r - 1), color); break;
-    case 2:
-        for (int dy = -r; dy <= r; ++dy) {
-            int w = (dy + r) / 2;
-            paint_fill((unsigned)(cx - w), (unsigned)(cy + dy), (unsigned)(2 * w + 1), 1, color);
-        }
-        break;
-    case 3:
-        for (int dy = -r; dy <= r; ++dy) {
-            int w = r - (dy < 0 ? -dy : dy);
-            paint_fill((unsigned)(cx - w), (unsigned)(cy + dy), (unsigned)(2 * w + 1), 1, color);
-        }
-        break;
-    case 4: disc(cx, cy, r, color); disc(cx, cy, r - 3, BACK); break;
-    case 5:
-        for (int k = 0; k < 3; ++k)
-            paint_fill((unsigned)(cx - r), (unsigned)(cy - r + 1 + k * 7), (unsigned)(2 * r + 1), 3, color);
-        break;
-    case 6:
-        paint_fill((unsigned)(cx - r), (unsigned)(cy - 2), (unsigned)(2 * r + 1), 5, color);
-        paint_fill((unsigned)(cx - 2), (unsigned)(cy - r), 5, (unsigned)(2 * r + 1), color);
-        break;
-    case 7:
-        for (int k = 0; k < 3; ++k) disc(cx - r + 3 + k * (r - 3), cy + (k == 1 ? -3 : 3), 3, color);
-        break;
-    default:
-        for (int k = 0; k < 4; ++k)
-            paint_fill((unsigned)(cx - r + (k & 1) * (r + 1)), (unsigned)(cy - r + (k >> 1) * (r + 1)),
-                       (unsigned)r, (unsigned)r, color);
-        break;
+    /* 0 disc, 1 square, 2 triangle, 3 diamond, 4 ring. */
+    kind %= 5;
+    if (kind == 0 || kind == 4) {
+        disc(cx, cy, r, color);
+        if (kind == 4) disc(cx, cy, r - 3, BACK);
+        return;
+    }
+    for (int dy = -r; dy <= r; ++dy) {
+        int w = kind == 1 ? r - 1 : kind == 2 ? (dy + r) / 2 : r - (dy < 0 ? -dy : dy);
+        paint_fill((unsigned)(cx - w), (unsigned)(cy + dy), (unsigned)(2 * w + 1), 1, color);
     }
 }

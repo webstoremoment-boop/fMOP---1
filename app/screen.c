@@ -126,6 +126,7 @@ static void text(unsigned x, unsigned y, const char *s, unsigned scale, uint16_t
 enum { OVERVIEW, STEPS, FM_EDIT, FM_ENV, FM_LFO, TONE_EDIT, MIX, BLE, PROJECT, NAME, EFFECTS, SOURCE, ACTIONS, STEP_EDIT, RHYTHM, FM_QUICK, PRESET_BROWSER, ARP_EDIT, STARTUP };
 enum { OCT_DOWN, OCT_UP, FX, SCL, ENV, LFO, EDIT, GLO, HOME, SAVE, ARP, SEQ, PLAY, REC };
 #define BUTTON(b) (1U << (b))
+static const uint16_t knob_colors[4] = {0x4C3F, 0x368F, 0xF79E, 0xFBC5};
 static const uint16_t colors[8] = {0x3c9f, 0x07bf, 0x4eae, 0x06d4, 0xac9f, 0xed18, 0xff06, 0xfba5};
 static const uint8_t white_keys[16] = {0, 2, 4, 6, 7, 9, 11, 12, 14, 16, 18, 19, 21, 23, 24, 26};
 /* FM1 EDIT key IDs 15,17,19,22,24,27,29,31,34,36 minus 14. */
@@ -416,7 +417,6 @@ static char web_knobs[4][2][16];
 #endif
 /* OP-style colour map: K1 blue, K2 green, K3 white, K4 orange. Whatever a
  * knob changes is drawn in that knob's colour on every page. */
-static const uint16_t knob_colors[4] = {0x4C3F, 0x368F, 0xF79E, 0xFBC5};
 static void disc(int cx, int cy, int r, uint16_t color);
 static void knob(unsigned col, const char *label, const char *value, uint16_t color)
 {
@@ -686,6 +686,9 @@ static unsigned fm_parameter(unsigned col)
 }
 static void algorithm_draw(unsigned algorithm, unsigned muted);
 static void op_synth_draw(void);
+static void tape_draw(const struct groove_view v[8]);
+static void lfo_picture(unsigned shape, unsigned cycles, unsigned depth, uint16_t color, unsigned seed);
+static void env_picture(const uint8_t envelope[4], unsigned enabled);
 static __attribute__((noinline, cold, minsize)) void fm_draw(const uint8_t patch[156], const struct groove_fm_controls *controls)
 {
     if (paint_rendering && (paint_top >= 192 || paint_top + PAINT_ROWS <= 32)) return;
@@ -730,16 +733,7 @@ static __attribute__((noinline, cold, minsize)) void fm_draw(const uint8_t patch
         if (page == FM_ENV) {
             text(8, 80, controls->enabled ? "ADSR ON" : "ADSR OFF", 1, GREEN, BACK);
             text(8, 95, controls->enabled ? "AMPLITUDE SHAPE" : "PREVIEW / BYPASSED", 1, DIM, BACK);
-            /* Match adsr_config_set's millisecond/level mapping. Sustain has
-             * an illustrative 400 ms hold; it lasts until the key is released. */
-            unsigned a = 8U * controls->envelope[0], d = 100U + 8U * controls->envelope[1];
-            unsigned r = 100U + 19U * controls->envelope[3], total = a + d + 400U + r;
-            int x1 = 20 + a * 200U / total, x2 = 20 + (a + d) * 200U / total;
-            int x3 = 20 + (a + d + 400U) * 200U / total;
-            int y = 167 - (100U + 7U * controls->envelope[2]) * 53U / 1000U;
-            unsigned color = controls->enabled ? colors[track] : DIM;
-            line(20, 167, x1, 114, color); line(x1, 114, x2, y, color);
-            line(x2, y, x3, y, color); line(x3, y, 220, 167, color);
+            env_picture(controls->envelope, controls->enabled);
         } else if (page == FM_EDIT &&
                    (fm_group == 1 || fm_group == 2 || fm_group == 6 || fm_group == 7)) {
             unsigned offset = op == 6 ? 126 : (5 - op) * 21;
@@ -762,11 +756,17 @@ static __attribute__((noinline, cold, minsize)) void fm_draw(const uint8_t patch
         } else if (page == FM_LFO) {
             static const char *const waves[6] = {"TRIANGLE", "SAW DOWN", "SAW UP",
                                                  "SQUARE",   "SINE",     "S/HOLD"};
-            text(8, 91, "LFO WAVE", 1, DIM, BACK);
-            text(8, 110, waves[patch[142] % 6], 2, colors[track], BACK);
-            text(8, 146, patch[141] ? "KEY SYNC ON" : "KEY SYNC OFF", 1, TEXT, BACK);
-            text(124, 146, "PM SENS", 1, DIM, BACK);
-            number(178, 146, patch[143], 1, 1, TEXT, BACK);
+            text(8, 80, waves[patch[142] % 6], 1, knob_colors[0], BACK);
+            text(124, 80, patch[141] ? "KEY SYNC" : "FREE RUN", 1, DIM, BACK);
+            lfo_picture(patch[142] % 6, 1 + patch[137] / 14U,
+                        patch[139] > patch[140] ? patch[139] : patch[140], knob_colors[0], 0);
+            /* Pitch (white) and amplitude (orange) depth meters. */
+            text(8, 160, "PITCH", 1, DIM, BACK);
+            paint_fill(44, 161, 70, 5, PANEL);
+            paint_fill(44, 161, patch[139] * 70U / 99U, 5, knob_colors[2]);
+            text(124, 160, "AMP", 1, DIM, BACK);
+            paint_fill(148, 161, 84, 5, PANEL);
+            paint_fill(148, 161, patch[140] * 84U / 99U, 5, knob_colors[3]);
         } else
             algorithm_draw(patch[134], controls->operators);
     }
@@ -823,10 +823,12 @@ static __attribute__((noinline)) void track_lfo_draw(void)
     number(14, 62, track + 1, 1, 1, colors[track], BACK);
     text(32, 62, source_names[frame_views[track].type], 1, TEXT, BACK);
     text(8, 80, v[1] ? "MODULATION ON" : "DEPTH 0 = OFF", 1, v[1] ? GREEN : DIM, BACK);
-    text(8, 100, v[2] ? "STEREO PAN" : "VOLUME TREMOLO", 2, TEXT, BACK);
-    text(8, 140, "K1 RATE    K2 DEPTH", 1, DIM, BACK);
-    text(8, 159, "K3 TARGET  K4 WAVE", 1, DIM, BACK);
-    text(8, 181, "KEYS PLAY  SELECT TRACK", 1, DIM, BACK);
+    text(124, 80, v[2] ? "STEREO PAN" : "VOLUME", 1, knob_colors[2], BACK);
+    {
+        static const uint8_t shapes[4] = {0, 3, 2, 1}; /* TRI SQUARE UP DOWN */
+        unsigned rate = groove_lfo_rate(v[0]);
+        lfo_picture(shapes[v[3] & 3U], 1 + (rate > 800 ? 8 : rate / 100U), v[1], knob_colors[3], 1);
+    }
     static const char *const labels[] = {"RATE Hz", "DEPTH", "TARGET", "WAVE"};
     static const char *const waves[] = {"TRI", "SQUARE", "SAW UP", "SAW DOWN"};
     for (unsigned i = 0; i < 4; ++i) {
@@ -914,7 +916,7 @@ static __attribute__((noinline)) void tone_draw(const uint8_t values[GROOVE_TONE
             paint_fill(100, y, 132, 8, PANEL);
             unsigned width = value * 132U / p->max;
             if (width)
-                paint_fill(100, y, width, 8, colors[i]);
+                paint_fill(100, y, width, 8, knob_colors[i]);
         }
     } else {
         unsigned count = type == GROOVE_SAMPLE ? groove_pad_count(track) : GROOVE_DRUMS + (page != FM_ENV);
@@ -1408,7 +1410,7 @@ static void draw_page_body(const struct fm1_ble_status *ble)
     const uint8_t *patch = frame_patch;
     const struct groove_fm_controls controls = frame_controls;
     if (visible == OVERVIEW)
-        overview(views);
+        tape_draw(views);
     else if (visible == STEPS)
         steps(v);
     else if (visible == MIX)
@@ -2793,7 +2795,7 @@ const void *groove_screen_web_targets(void)
         for (unsigned t = 0; t < 8; ++t) {
             struct groove_view row; groove_get_view(t, cursor, &row);
             char label[16] = "T1 LEVEL"; label[1] += t;
-            web_target(210, 48 + t * 18, 27, 16, 2, 0, t, label, row.volume, NULL);
+            web_target(222, 99 + t * 11, 16, 10, 2, 0, t, label, row.volume, NULL);
         }
     } else if (page == STEPS) {
         web_target(172, 31, 60, 17, 8, 0, track, "LOOP LENGTH", v.next_length, NULL);
@@ -2812,9 +2814,8 @@ const void *groove_screen_web_targets(void)
             web_target(6, 76, 65, 17, 5, 0, track, "ADSR", controls.enabled, controls.enabled ? "ON" : "OFF");
         if (page == FM_LFO) {
             static const char *const waves[] = {"TRI", "SAW DOWN", "SAW UP", "SQUARE", "SINE", "S/HOLD"};
-            web_target(6, 106, 180, 22, 3, 142, track, "LFO WAVE", patch[142], waves[patch[142] % 6]);
-            web_target(6, 142, 112, 17, 3, 141, track, "KEY SYNC", patch[141], patch[141] ? "ON" : "OFF");
-            web_target(122, 142, 67, 17, 3, 143, track, "PM SENS", patch[143], NULL);
+            web_target(6, 76, 100, 15, 3, 142, track, "LFO WAVE", patch[142], waves[patch[142] % 6]);
+            web_target(122, 76, 60, 15, 3, 141, track, "KEY SYNC", patch[141], patch[141] ? "ON" : "OFF");
         }
     } else if (page == TONE_EDIT || (page == FM_ENV && type != GROOVE_DX7)) {
         if (!groove_pad_count(track))
@@ -2958,19 +2959,22 @@ static void algorithm_draw(unsigned algorithm, unsigned muted)
         }
         if (feedback) {
             int end_y = y + (int)(feedback - 1) * 15 + 12;
-            line(x, end_y, x + 17, end_y, AMBER);
-            line(x + 17, end_y, x + 17, y - 4, AMBER);
-            line(x + 17, y - 4, x, y - 4, AMBER);
-            line(x, y - 4, x, y, AMBER);
+            line(x, end_y, x + 17, end_y, knob_colors[1]);
+            line(x + 17, end_y, x + 17, y - 4, knob_colors[1]);
+            line(x + 17, y - 4, x, y - 4, knob_colors[1]);
+            line(x, y - 4, x, y, knob_colors[1]);
         }
     }
     line((int)left, 169, (int)right, 169, DIM);
     text(104, 172, "OUT", 1, DIM, BACK);
     for (unsigned i = 0; i < 6; ++i) {
-        unsigned x = 8 + (layout[i * 2] >> 4) * 36, y = 151 - (layout[i * 2] & 15) * 15;
-        uint16_t bg = muted & (1U << i) ? PANEL : i == op ? colors[track] : DIM;
-        paint_fill(x, y, 22, 12, bg);
-        number(x + 8, y + 3, i + 1, 1, 1, muted & (1U << i) ? DIM : BACK, bg);
+        int cx = 19 + (layout[i * 2] >> 4) * 36, cy = 157 - (layout[i * 2] & 15) * 15;
+        unsigned off = muted & (1U << i), carrier = !(layout[i * 2] & 15);
+        uint16_t fill = off ? BACK : i == op ? knob_colors[0] : carrier ? BACK : DIM;
+        disc(cx, cy, 7, off ? PANEL : i == op ? knob_colors[0] : TEXT);
+        disc(cx, cy, 6, fill);
+        number((unsigned)cx - 2, (unsigned)cy - 3, i + 1, 1, 1,
+               off ? DIM : fill == BACK ? TEXT : BACK, fill);
     }
 }
 
@@ -3141,4 +3145,165 @@ static void op_synth_draw(void)
     paint_fill(WAVE_X, 156, level * WAVE_W / 127U, 9, orange);
     text(WAVE_X, 172, "LEVEL", 1, DIM, BACK);
     (void)blue;
+}
+
+/* ---- OP-style envelope ---------------------------------------------------
+ * Attack, decay, sustain and release segments wear K1-K4's colours. */
+static void env_picture(const uint8_t envelope[4], unsigned enabled)
+{
+    text(8, 80, enabled ? "ADSR ON" : "ADSR OFF", 1, enabled ? TEXT : DIM, BACK);
+    text(8, 95, enabled ? "AMPLITUDE SHAPE" : "PREVIEW / BYPASSED", 1, DIM, BACK);
+    /* Match adsr_config_set's millisecond/level mapping. Sustain has an
+     * illustrative 400 ms hold; it lasts until the key is released. */
+    unsigned a = 8U * envelope[0], d = 100U + 8U * envelope[1];
+    unsigned r = 100U + 19U * envelope[3], total = a + d + 400U + r;
+    int x1 = 20 + a * 200U / total, x2 = 20 + (a + d) * 200U / total;
+    int x3 = 20 + (a + d + 400U) * 200U / total;
+    int y = 167 - (100U + 7U * envelope[2]) * 53U / 1000U;
+    paint_fill(20, 168, 201, 1, PANEL);
+    for (int k = 0; k < 2; ++k) { /* two pixels wide */
+        line(20, 167 - k, x1, 114 - k, enabled ? knob_colors[0] : DIM);
+        line(x1, 114 - k, x2, y - k, enabled ? knob_colors[1] : DIM);
+        line(x2, y - k, x3, y - k, enabled ? knob_colors[2] : DIM);
+        line(x3, y - k, 220, 167 - k, enabled ? knob_colors[3] : DIM);
+    }
+    disc(x1, 114, 3, enabled ? knob_colors[0] : DIM);
+    disc(x2, y, 3, enabled ? knob_colors[1] : DIM);
+    disc(x3, y, 3, enabled ? knob_colors[2] : DIM);
+    disc(220, 167, 3, enabled ? knob_colors[3] : DIM);
+}
+/* ---- OP-style LFO picture ------------------------------------------------
+ * shape: 0 tri, 1 saw down, 2 saw up, 3 square, 4 sine, 5 sample & hold.
+ * depth 0..99; the trace sits in x 8..232, y 98..150. */
+static int lfo_value(unsigned shape, uint32_t p, unsigned cycle, unsigned seed)
+{
+    p &= 65535U;
+    switch (shape) {
+    case 0: return p < 32768U ? (int)p * 2 - 32768 : 98304 - (int)p * 2;
+    case 1: return 32767 - (int)p;
+    case 2: return (int)p - 32768;
+    case 3: return p < 32768U ? 32767 : -32767;
+    case 4: return op_sin(p);
+    default: {
+        uint32_t h = (cycle + 1U) * 2654435761U ^ (seed * 40503U);
+        h ^= h >> 13; h *= 0x5bd1e995U; h ^= h >> 15;
+        return (int)(h & 65535U) - 32768;
+    }
+    }
+}
+static void lfo_picture(unsigned shape, unsigned cycles, unsigned depth, uint16_t color, unsigned seed)
+{
+    enum { LX = 8, LW = 224, LY = 124, LH = 24 };
+    if (cycles > 9) cycles = 9;
+    if (depth > 99) depth = 99;
+    int amp = 4 + (int)depth * (LH - 4) / 99;
+    paint_fill(LX, LY, LW, 1, PANEL);
+    int last = 0;
+    for (unsigned x = 0; x < LW; ++x) {
+        uint32_t phase = (uint32_t)x * cycles * 65536U / LW;
+        int yv = LY - lfo_value(shape, phase, phase >> 16, seed) * amp / 32768;
+        if (x) {
+            line(LX + (int)x - 1, last, LX + (int)x, yv, color);
+            line(LX + (int)x - 1, last + 1, LX + (int)x, yv + 1, color);
+        }
+        last = yv;
+    }
+}
+/* ---- OP-style tape (HOME) ------------------------------------------------
+ * Two reels turn with the playhead. Below them, eight lanes show each
+ * track's whole pattern like tape tracks. The selected track's visible page
+ * is shaded, its step cursor is underlined and the playhead runs across all
+ * lanes. */
+static void reel(int cx, int cy, unsigned angle)
+{
+    paint_fill((unsigned)cx - 23, (unsigned)cy - 23, 47, 47, BACK);
+    ring(cx, cy, 22, TEXT, BACK);
+    ring(cx, cy, 20, PANEL, BACK);
+    disc(cx, cy, 6, TEXT);
+    disc(cx, cy, 2, BACK);
+    for (unsigned k = 0; k < 3; ++k) {
+        uint32_t ph = angle + k * 21845U;
+        int s = op_sin(ph), c = op_sin(ph + 16384U);
+        int x0 = cx + c * 8 / 32768, y0 = cy + s * 8 / 32768;
+        int x1 = cx + c * 17 / 32768, y1 = cy + s * 17 / 32768;
+        line(x0, y0, x1, y1, TEXT);
+        line(x0 + 1, y0, x1 + 1, y1, TEXT);
+    }
+}
+static void tape_draw(const struct groove_view v[8])
+{
+    if (paint_rendering && (paint_top >= 190 || paint_top + PAINT_ROWS <= 32)) return;
+    const struct groove_view *cur = &v[track];
+    unsigned first = step_first(cur);
+    char project_name[13]; groove_project_name(project_name); project_name[12] = 0;
+    uint32_t title = signature(track | (cur->type << 3) | ((uint32_t)cur->program << 6) |
+                               ((uint32_t)cur->modified << 13), project_name, 12);
+    if (title != cache->title_cache) {
+        cache->title_cache = title;
+        cache->tile_cache[0] = cache->tile_cache[1] = ~0U;
+        paint_fill(0, 32, 240, 64, BACK);
+        unsigned n = 12;
+        while (n && project_name[n - 1] == ' ') --n;
+        project_name[n] = 0;
+        text(120 - n * 3, 38, project_name, 1, ACCENT, BACK);
+        text(102, 52, "T", 1, colors[track], BACK);
+        number(108, 52, track + 1, 1, 1, colors[track], BACK);
+        text(120, 52, cur->modified ? "*" : " ", 1, AMBER, BACK);
+        static const char *const short_names[] = {"DX7", "303", "808", "PSG", "PLUCK", "SAMPLR"};
+        const char *engine = short_names[cur->type < 6 ? cur->type : 0];
+        text(120 - (unsigned)strlen(engine) * 3, 64, engine, 1, DIM, BACK);
+        /* Tape path: from each reel's underside, past the head. */
+        paint_fill(44, 85, 153, 1, DIM);
+        paint_fill(113, 80, 15, 8, TEXT);
+        paint_fill(115, 82, 11, 4, BACK);
+    }
+    unsigned angle = cur->playing ? (unsigned)cur->play_step * 3641U : 0U; /* 20 deg a step */
+    if (cache->tile_cache[0] != angle) {
+        cache->tile_cache[0] = angle;
+        reel(44, 61, angle);
+    }
+    unsigned angle2 = cur->playing ? (unsigned)cur->play_step * 2731U + 9000U : 9000U;
+    if (cache->tile_cache[1] != angle2) {
+        cache->tile_cache[1] = angle2;
+        reel(196, 61, angle2);
+    }
+    for (unsigned t = 0; t < 8; ++t) {
+        unsigned y = 99 + t * 11;
+        if (paint_rendering && (y >= paint_top + PAINT_ROWS || y + 10 <= paint_top)) continue;
+        unsigned len = v[t].sequence_length ? v[t].sequence_length : 64;
+        unsigned sel = t == track, role = groove_track_role(t);
+        uint32_t seed = len | (v[t].muted << 7) | (v[t].audible << 8) | (sel << 9) |
+            ((uint32_t)(v[t].playing ? v[t].play_step + 1U : 0U) << 10) | ((uint32_t)role << 17) |
+            ((uint32_t)midi_active[t] << 19) | ((uint32_t)v[t].solo << 20);
+        if (sel) seed = seed * 33U + cursor * 64U + first + 1U;
+        uint32_t sig = signature(seed, &v[t].active_steps, sizeof v[t].active_steps);
+        if (sig != cache->row_cache[t]) {
+            cache->row_cache[t] = sig;
+            uint16_t tc = role == GROOVE_TRACK_OFF ? PANEL : colors[t];
+            paint_fill(2, y, 238, 10, BACK);
+            paint_fill(3, y, 13, 10, sel ? tc : BACK);
+            number(7, y + 1, t + 1, 1, 1, sel ? BACK : midi_active[t] ? GREEN : tc, sel ? tc : BACK);
+            unsigned sw = 192U / len;
+            if (sw < 3) sw = 3;
+            unsigned span = sw * len;
+            paint_fill(20, y + 9, span, 1, PANEL);
+            if (sel && first < len) paint_fill(20 + first * sw, y, (first + 16 > len ? len - first : 16) * sw, 9, PANEL);
+            uint16_t on = role == GROOVE_TRACK_OFF || !v[t].audible ? DIM : tc;
+            for (unsigned st = 0; st < len; ++st)
+                if ((v[t].active_steps >> st) & 1U)
+                    paint_fill(20 + st * sw, y + 1, sw > 3 ? sw - 1 : 2, 7, on);
+            if (sel && cursor < len) paint_fill(20 + cursor * sw, y + 8, sw, 2, TEXT);
+            if (v[t].playing && v[t].play_step < len)
+                paint_fill(20 + v[t].play_step * sw + sw / 2, y, 1, 10, knob_colors[3]);
+            if (v[t].muted || v[t].solo)
+                text(216, y + 1, v[t].solo ? "S" : "M", 1, v[t].solo ? GREEN : AMBER, BACK);
+        }
+        unsigned meter = v[t].audible ? (v[t].level * 8U + 63U) / 127U : 0;
+        if (meter > 8) meter = 8;
+        if (meter != cache->meter_cache[t]) {
+            cache->meter_cache[t] = meter;
+            paint_fill(228, y, 6, 9, PANEL);
+            if (meter) paint_fill(228, y + 9 - meter, 6, meter, v[t].level >= 124 ? AMBER : colors[t]);
+        }
+    }
 }

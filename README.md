@@ -14,15 +14,26 @@ unchanged; only `app/screen.c` is modified.
 ## What changes
 
 - **Colour map on every page.** K1 is blue, K2 green, K3 white and K4 orange.
-  Each knob's bar, dot and value use its colour, so the screen tells you which
-  knob does what.
-- **Synth page (EDIT on a DX7 track)** is now a picture instead of a text list:
-  - the algorithm as a constellation of operators. Carriers are white rings and
-    modulators are blue dots, sized by output level. Muted operators are hollow.
-  - the feedback loop in green, growing with FEEDBACK.
-  - a scope showing two periods of the voice's waveform. It is computed from
-    the patch (ratios, levels, algorithm, feedback) and redraws as you edit.
-  - a transpose ruler in white and the track level bar in orange.
+  Each knob's bar, dot and value use its colour, and anything on screen that a
+  knob changes is drawn in the same colour.
+- **HOME is a tape deck.** Two reels turn with the playhead. Eight tape lanes
+  show every track's whole pattern (up to 64 steps), with an orange playhead,
+  a shaded 16-step page and an underlined step cursor for the selected track.
+  Level meters and M/S flags sit on the right.
+- **Synth page (EDIT on a DX7 track).** The algorithm is drawn as a
+  constellation of operators: carriers are white rings, modulators blue dots
+  sized by output level, muted operators hollow. The feedback loop is green.
+  A scope shows the voice's waveform, computed from the patch, plus a white
+  transpose ruler and an orange level bar.
+- **FM operator pages.** The algorithm shows numbered round operators, with the
+  selected one in blue and feedback in green.
+- **Envelope.** Attack, decay, sustain and release segments and their handles
+  are drawn in the K1-K4 colours.
+- **LFO pages (DX7 and track LFO).** A drawn waveform shows the shape, rate and
+  depth, with pitch and amp depth meters on the DX7 page.
+- **Other engines (303, PSG, pluck).** Parameter bars use the knob colours.
+
+All sounds, sequencing, MIDI and file formats are unchanged from FM1 Open V14.
 
 ## Build
 

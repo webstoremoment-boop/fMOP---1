@@ -53,10 +53,10 @@ On a DX7 track, press EDIT to open the synth page. Turn ALGORITHM to pick an eng
 | Engine | K1 | K2 | K3 | K4 |
 |---|---|---|---|---|
 | CLASSIC | algorithm | feedback | transpose | level (the original controls) |
-| TONE | spread | bright | attack | release |
-| CLUSTER | decay | tone | ratio | body |
-| PLUCK | attack | tone | spread | release |
-| PAD | timbre | ratio | decay | feedback |
+| TONE | timbre | ratio | decay | feedback |
+| CLUSTER | spread | bright | attack | release |
+| PLUCK | decay | tone | ratio | body |
+| PAD | attack | tone | spread | release |
 | DIGITAL | grit | ratio | detune | feedback |
 
 Macros edit the real DX7 operator values, so the result saves with the patch and can still be fine-tuned on the full edit pages (hold EDIT). The engine choice itself is not saved; after loading a project the track shows CLASSIC.

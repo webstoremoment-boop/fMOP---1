@@ -46,6 +46,23 @@ unchanged; only `app/screen.c` is modified.
 
 All sounds, sequencing, MIDI and file formats are unchanged from FM1 Open V14.
 
+## Engines
+
+On a DX7 track, press EDIT to open the synth page. Turn ALGORITHM to pick an engine. Each engine sets up the FM patch and turns K1–K4 into four macros, the way OP-1 engines give you four colour knobs:
+
+| Engine | K1 | K2 | K3 | K4 |
+|---|---|---|---|---|
+| CLASSIC | algorithm | feedback | transpose | level (the original controls) |
+| TONE | spread | bright | attack | release |
+| CLUSTER | decay | tone | ratio | body |
+| PLUCK | attack | tone | spread | release |
+| PAD | timbre | ratio | decay | feedback |
+| DIGITAL | grit | ratio | detune | feedback |
+
+Macros edit the real DX7 operator values, so the result saves with the patch and can still be fine-tuned on the full edit pages (hold EDIT). The engine choice itself is not saved; after loading a project the track shows CLASSIC.
+
+To make room in flash, the long two-part status messages were cut to short ones (for example "LIVE REC" instead of "LIVE REC - PLAY KEYS  REC TO FINISH").
+
 ## Build
 
 Browser simulator, on Linux (uses WASI SDK 27):
